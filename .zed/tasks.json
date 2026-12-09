@@ -1,0 +1,16 @@
+[
+  {
+    "label": "Bun: Run Current File",
+    "command": "bun",
+    "args": ["run", "$ZED_FILE"],
+    "use_new_terminal": false,
+    "save": "current"
+  },
+  {
+    "label": "Bun: Debug in Browser",
+    "command": "bun",
+    "args": ["--inspect-wait", "$ZED_FILE"],
+    "use_new_terminal": false,
+    "save": "current"
+  }
+]

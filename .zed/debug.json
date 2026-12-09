@@ -1,0 +1,21 @@
+[
+  {
+    "label": "Bun: Launch Active File",
+    "adapter": "JavaScript",
+    "type": "pwa-node",
+    "request": "launch",
+    "program": "$ZED_FILE",
+    "runtimeExecutable": "bun",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "console": "integratedTerminal"
+  },
+  {
+    "label": "Bun: Launch Entrypoint (src/index.ts)",
+    "adapter": "JavaScript",
+    "type": "pwa-node",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/src/index.ts",
+    "runtimeExecutable": "bun",
+    "cwd": "$ZED_WORKTREE_ROOT"
+  }
+]

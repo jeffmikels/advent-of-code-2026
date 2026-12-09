@@ -6,4 +6,5 @@ export function expect(name: string, a: any, b: any) {
     p(`${name}: ${a} DOES NOT EQUAL ${b}`);
     process.exit();
   }
+  p(`${name}: ${a} EQUALS ${b}`);
 }

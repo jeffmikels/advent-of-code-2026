@@ -1,4 +1,4 @@
-import { Graph, Node } from './graph.ts';
+import { Graph } from './graph.ts';
 import { use_test, p, expect } from './main.ts';
 import { readFileSync } from 'fs';
 
@@ -115,38 +115,41 @@ class d3_handler {
     let g: Graph | null = null;
     for (let i = 0; i < this.tree_positions.length; i++) {
       const start = this.tree_positions[i]!;
-      const node = new Node(this.get_loc_id(start), '');
       g ??= new Graph();
-      g.add(node);
+      const a = g.get_node(this.get_loc_id(start));
       for (let j = i + 1; j < this.tree_positions.length; j++) {
         const next = this.tree_positions[j]!;
         const d = this.get_d2(start, next);
-        const n = new Node(this.get_loc_id(next), '');
-        node.link(n, d);
+        const b = g.get_node(this.get_loc_id(next));
+        g.link(a, b, d);
       }
     }
 
-    const square = g?.findAllCycles(4);
+    // const _5cycle = g?._root?.findcycle(4, 5);
+    // 2 - 11 - 15 - 2
+    // 2 - 11:2 - 11 - 11:24 - 24 - 15:24 - 15 - 15:2 - 2
+    const squares = g?.findAllCycles(4) ?? [];
+    return squares.length;
 
-    // clean out all pairs that can't be in squares
-    this.squares = [];
-    const filtered: Map<number, [a: position, b: position][]> = new Map();
-    for (const [distance, pairs] of this.pairs_by_distance.entries()) {
-      p('Checking Distance:', { distance, count: pairs.length, pairs });
-      if (pairs.length < 4) continue;
+    // // clean out all pairs that can't be in squares
+    // this.squares = [];
+    // const filtered: Map<number, [a: position, b: position][]> = new Map();
+    // for (const [distance, pairs] of this.pairs_by_distance.entries()) {
+    //   p('Checking Distance:', { distance, count: pairs.length, pairs });
+    //   if (pairs.length < 4) continue;
 
-      if (pairs.length === 4) {
-        // this is one square, process and move on
-        const locations = [];
-        for (const p of pairs) {
-          locations.push(...p);
-        }
-        const id = this.get_loc_id(locations);
-        this.squares.push(id);
-        continue;
-      }
-    }
-    return this.squares.length;
+    //   if (pairs.length === 4) {
+    //     // this is one square, process and move on
+    //     const locations = [];
+    //     for (const p of pairs) {
+    //       locations.push(...p);
+    //     }
+    //     const id = this.get_loc_id(locations);
+    //     this.squares.push(id);
+    //     continue;
+    //   }
+    // }
+    // return this.squares.length;
   }
 }
 
@@ -164,6 +167,14 @@ function test() {
   }
 
   const map2 = {
+    [`....#..
+.......
+#......
+.......
+......#
+.......
+..#....`]: 1,
+
     [`..#....
 ....#..
 .#....#
@@ -185,6 +196,8 @@ function test() {
     #######`]: 196,
   };
   for (const [input, v] of Object.entries(map2)) {
+    p('testing input:');
+    p(input);
     const data = new d3_handler(input);
     expect(input, data.part2(), v);
   }
