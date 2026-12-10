@@ -1,4 +1,4 @@
-import { use_test, p, expect } from './main.ts';
+import { use_test, log, expect } from './main.ts';
 import { readFileSync } from 'fs';
 
 type d2_data = any;
@@ -31,7 +31,7 @@ function measure_sequence(sequence: string, starts_on = 'r') {
     sum += distance(starts_on, step);
     starts_on = step;
   }
-  p(`${sequence} => ${sum}`);
+  log(`${sequence} => ${sum}`);
   return sum;
 }
 
@@ -45,7 +45,7 @@ function maximize_sequence(sequence: string, starts_on = 'r'): number {
   for (const step of steps) {
     counts.set(step, (counts.get(step) ?? 0) + 1);
   }
-  p(counts);
+  log(counts);
 
   // from r, the greatest distance is r... do all the r's
   // then do all the v's, then all the b's and so on
@@ -56,7 +56,7 @@ function maximize_sequence(sequence: string, starts_on = 'r'): number {
   while (true) {
     const step = stack.pop();
     if (!step) break;
-    p(`Doing all ${step} steps`);
+    log(`Doing all ${step} steps`);
     while (true) {
       // have we used all these moves from the instruction list?
       const steps_left = counts.get(step);
@@ -103,4 +103,4 @@ function Day2(): string | number[] {
   return [d2(input, 1), d2(input, 2)];
 }
 
-p(Day2());
+log(Day2());

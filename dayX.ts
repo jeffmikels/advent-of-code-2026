@@ -1,4 +1,4 @@
-import { use_test, p, expect } from './main.ts';
+import { use_test, log, expect } from './main.ts';
 import { readFileSync } from 'fs';
 
 class dx_handler {
@@ -43,4 +43,4 @@ function DayX(): string | number[] {
   return [data.part1(), data.part2()];
 }
 
-p(DayX());
+log(DayX());

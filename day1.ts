@@ -1,4 +1,4 @@
-import { use_test, p } from './main.ts';
+import { use_test, log } from './main.ts';
 import { readFileSync } from 'fs';
 
 const input = readFileSync('day1-input.txt', `utf-8`);
@@ -8,7 +8,7 @@ type pair = [string, number];
 
 function parsed(): number[] {
   const numbers = input.split('\n').filter(Boolean);
-  p(numbers);
+  log(numbers);
 
   // find the three most common ids and multiply them together
   const idCounts: counts = {};
@@ -16,7 +16,7 @@ function parsed(): number[] {
     idCounts[item] ??= 0;
     idCounts[item]++;
   }
-  p(idCounts);
+  log(idCounts);
 
   const sorted: number[] = [...Object.entries(idCounts).sort((a: pair, b: pair) => b[1] - a[1])].map(([val, count]) =>
     Number(val),
@@ -39,4 +39,4 @@ function Day1() {
   return [d1(data), d2(data)];
 }
 
-p(Day1());
+log(Day1());

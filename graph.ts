@@ -1,6 +1,6 @@
-import { p } from './main';
+import { log } from './main';
 
-class Node {
+export class Node {
   graph: Graph | undefined;
   edges: Map<string, Edge> = new Map();
 
@@ -9,16 +9,13 @@ class Node {
 
   constructor(
     public id: string,
-    public content: string
+    public content: string,
   ) {}
   link(other: Node, distance: number) {
     this.graph!.link(this, other, distance);
   }
 
   findpath(length: number, distance: number, target: Node, seen: Set<string> = new Set()): null | Edge[] {
-    // if (target === this || target.id == this.id) return [];
-    p(`Finding ${length} path, size ${distance} from: ${this.id} to: ${target.id}`);
-    p({ id: this.id, length, distance, target: target.id });
     if (length == 1) {
       // do we have a direct connection to the other node with the right distance?
       const edge = this.edges.get(target.id);
@@ -33,11 +30,11 @@ class Node {
       .values()
       .filter((e) => e.distance == distance && !seen.has(e.other(this).id))
       .toArray();
-    p('edges to check: ', edges.map((e) => e.id).join(' '));
+    // p('edges to check: ', edges.map((e) => e.id).join(' '));
     for (const edge of edges) {
       const other = edge.other(this);
       if (seen.has(other.id)) continue;
-      p('following edge', edge.id);
+      // p('following edge', edge.id);
       const path = other.findpath(length - 1, distance, target, seen);
       if (path) {
         return [edge, ...path];
@@ -52,14 +49,18 @@ class Node {
   }
 }
 
-class Edge {
+export class Edge {
   id: string;
+
+  static id(id1: string, id2: string) {
+    return [id1.padStart(3, '0'), id2.padStart(3, '0')].sort().join(':');
+  }
   constructor(
     public a: Node,
     public b: Node,
-    public distance: number
+    public distance: number,
   ) {
-    this.id = [a.id, b.id].sort().join(':');
+    this.id = Edge.id(a.id, b.id);
   }
   other(n: Node): Node {
     if (n !== this.a && n !== this.b) {
@@ -68,6 +69,8 @@ class Edge {
     return this.a === n || this.a.id === n.id ? this.b : this.a;
   }
 }
+
+export class Cycle {}
 
 export class Graph {
   _root: Node | undefined;
@@ -113,6 +116,10 @@ export class Graph {
     this.nodes.set(n.id, n);
     return n;
   }
+  get_edge(id1: string, id2: string) {
+    const id = Edge.id(id1, id2);
+    return this.edges.get(id);
+  }
 
   link(a: Node, b: Node, distance: number) {
     a = this.#upsert_node(a);
@@ -121,27 +128,42 @@ export class Graph {
     this.#upsert_edge(edge);
   }
 
+  findNCycles(limit: number): Edge[][] {
+    let ret: Edge[][] = [];
+    return ret;
+  }
+
   findAllCycles(count: number): Edge[][] {
     let ret: Edge[][] = [];
     // keep track of found cycles to avoid duplicates
     const found = new Set<string>();
-    const visited = new Set<string>();
     for (const node of this.nodes.values()) {
-      visited.add(node.id);
       const distances = new Set(node.edges.values().map((e) => e.distance));
       for (const distance of distances) {
-        const cycle = node.findcycle(count, distance);
-        if (!cycle) {
-          p('No cycle: ', { from: node.id, distance });
+        let exclude = new Set<string>();
+        const cycles = [];
+        while (true) {
+          const cycle = node.findcycle(count, distance, new Set(exclude.values()));
+          if (!cycle) break;
+          cycles.push(cycle);
+          for (const edge of cycle) {
+            exclude.add(edge.a.id);
+            exclude.add(edge.b.id);
+          }
+        }
+        if (cycles.length == 0) {
           continue;
         }
-        const cycleId = cycle
-          .map((e) => e.id)
-          .sort()
-          .join(',');
-        if (!found.has(cycleId)) {
-          found.add(cycleId);
-          ret.push(cycle);
+        for (const cycle of cycles) {
+          const cycleId = cycle
+            .map((e) => [e.a.id, e.b.id])
+            .flat()
+            .sort()
+            .join(',');
+          if (!found.has(cycleId)) {
+            found.add(cycleId);
+            ret.push(cycle);
+          }
         }
       }
     }
