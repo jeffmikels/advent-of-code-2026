@@ -37,10 +37,10 @@ class d3_handler {
     }
   }
 
-  print(points: [row: number, col: number][]) {
+  print(points: position[]) {
     if (!logger.on) return;
     let out = '';
-    const locations = new Set(points.map(([row, col]) => row * this.width + col));
+    const locations = new Set(points.map(({ row, col }) => row * this.width + col));
     for (let i = 0; i < this.grid.length; i++) {
       for (let j = 0; j < this.width; j++) {
         const loc = i * this.width + j;
@@ -138,7 +138,15 @@ class d3_handler {
     return count;
   }
 
-  is_square(row: number, col: number, width = 1, rotation = 0): boolean {
+  is_square(s: square): boolean {
+    for (const { row, col } of s) {
+      const loc = row * this.width + col;
+      if (!this.trees[loc]) return false;
+    }
+    return true;
+  }
+
+  compute_square(row: number, col: number, width = 1, rotation = 0): [id: string, square: square] | [] {
     // const inc = [
     //   [0, 0],
     //   [rotation, 0],
@@ -152,22 +160,38 @@ class d3_handler {
     //   { row: row + width - rotation, col: col - rotation },
     // ];
     const in_bounds = row + rotation < this.height && row + width < this.height;
-    if (!in_bounds) return false;
+    if (!in_bounds) return [];
 
-    const to_check: any = [
-      [row, col + rotation],
-      [row + rotation, col + width],
-      [row + width, col + width - rotation],
-      [row + width - rotation, col],
+    const square: square = [
+      { row, col: col + rotation },
+      { row: row + rotation, col: col + width },
+      { row: row + width, col: col + width - rotation },
+      { row: row + width - rotation, col },
     ];
-    this.print(to_check);
+    const id = square
+      .map(({ row, col }) => row * this.width + col)
+      .sort((a, b) => b - a)
+      .join(':');
+    // const id =  `${row.toString().padStart(3, '0')}:${col.toString().padStart(3, '0')}:${width}:${rotation}`;
+    this.print(square);
     logger.log(`width: ${width}, rotation: ${rotation}`);
+    return [id, square];
+  }
 
-    for (const [row, col] of to_check) {
-      const loc = row * this.width + col;
-      if (!this.trees[loc]) return false;
+  get_squares_loops(): Map<string, square> {
+    const squares = new Map<string, square>();
+    for (let row = 0; row < this.width; row++) {
+      for (let col = 0; col < this.height; col++) {
+        for (let width = 1; width < this.width - col; width++) {
+          for (let rot = 0; rot < width; rot++) {
+            logger.log(row, col, width, rot);
+            const [id, s] = this.compute_square(row, col, width, rot);
+            if (id && s && this.is_square(s)) squares.set(id, s);
+          }
+        }
+      }
     }
-    return true;
+    return squares;
   }
 
   part1(): number {
@@ -176,22 +200,11 @@ class d3_handler {
 
   part2(): number {
     let count = 0;
-    for (let row = 0; row < this.width; row++) {
-      for (let col = 0; col < this.height; col++) {
-        for (let width = 1; width < this.width - col; width++) {
-          logger.log(row, col, width, 0);
-          if (this.is_square(row, col, width, 0)) count += 1;
-          for (let rot = 1; rot < width; rot++) {
-            logger.log(row, col, width, rot);
-            if (this.is_square(row, col, width, rot)) count += 1;
-          }
-        }
-      }
-    }
-    return count;
+    const squares = this.get_squares_loops();
+    return squares.size;
   }
 
-  part2_old(): number {
+  get_squares_graph(): Map<string, square> {
     // find all squares based on distance pairings
     // now that we know all the trees, let's calculate all distances
     // pairs will only be calculated from left to right and top to bottom
@@ -224,7 +237,7 @@ class d3_handler {
       // diagonal is min_loc -- max_loc or mid_1 -- mid_2
       // pairs that share no edge
       const [min, mid1, mid2, max] = Array.from(
-        new Set(edges.map((e) => [e.a.id, e.b.id]).flat()).values().map(Number),
+        new Set(edges.map((e) => [e.a.id, e.b.id]).flat()).values().map(Number)
       ).sort((a, b) => a - b);
       let d1 = g?.get_edge(min!.toString(), max!.toString())!.distance;
       let d2 = g?.get_edge(mid1!.toString(), mid2!.toString())!.distance;
@@ -239,27 +252,41 @@ class d3_handler {
     // 2 - 11 - 15 - 2
     // 2 - 11:2 - 11 - 11:24 - 24 - 15:24 - 15 - 15:2 - 2
     const cycles = g?.findAllCycles(4) ?? [];
-    const squares = cycles.filter(isSquare);
-    const non_squares: Edge[][] = []; //cycles.filter((e) => !isSquare(e));
+    const candidates = cycles.filter(isSquare);
 
-    logger.log(' groupings ');
-    for (const group of [squares, non_squares]) {
-      if (group.length == 0) continue;
-      logger.log(`--- ${group == squares ? 'squares' : 'non-squares'} ---- `);
-      for (const edges of group) {
-        const set = new Set<Node>();
-        for (const edge of edges) {
-          set.add(edge.a);
-          set.add(edge.b);
-        }
-        this.print_nodes(Array.from(set));
-      }
-      logger.log('======== done ===========================');
+    const squares = new Map<string, square>();
+
+    for (const candidate of candidates) {
+      // convert the edges to four locations
+      const locations = new Set(candidate.map((edge) => [Number(edge.a.id), Number(edge.b.id)]).flat())
+        .values()
+        .toArray()
+        .sort();
+      const id = locations.join(':');
+      const s: square = locations.map((loc) => ({ row: (loc / this.width) << 0, col: loc % this.width })) as square;
+      squares.set(id, s);
     }
 
-    logger.log('squares:    ', squares.length);
-    logger.log('non-squares:', non_squares.length);
-    return squares.length;
+    return squares;
+
+    // // logger.log(' groupings ');
+    // // for (const group of [candidates, non_squares]) {
+    // //   if (group.length == 0) continue;
+    // //   logger.log(`--- ${group == candidates ? 'squares' : 'non-squares'} ---- `);
+    // //   for (const edges of group) {
+    // //     const set = new Set<Node>();
+    // //     for (const edge of edges) {
+    // //       set.add(edge.a);
+    // //       set.add(edge.b);
+    // //     }
+    // //     this.print_nodes(Array.from(set));
+    // //   }
+    // //   logger.log('======== done ===========================');
+    // // }
+
+    // logger.log('squares:    ', candidates.length);
+    // logger.log('non-squares:', non_squares.length);
+    // return candidates.length;
   }
 }
 
@@ -287,38 +314,38 @@ function test() {
     // .....
     // #....
     // ...#.`]: 1,
-    [`..#..
-.....
-#...#
-.....
-..#..`]: 1,
-    [`....#..
-.......
-#......
-.......
-......#
-.......
-..#....`]: 1,
+    //     [`..#..
+    // .....
+    // #...#
+    // .....
+    // ..#..`]: 1,
+    //     [`....#..
+    // .......
+    // #......
+    // .......
+    // ......#
+    // .......
+    // ..#....`]: 1,
 
-    [`..#....
-....#..
-.#....#
-...#...
-#....#.
-..#....
-....#..`]: 6,
-    [`#.###
-.##.#
-##.##
-.#.#.
-.##.#`]: 5,
-    [`...#...
-.#...#.
-..#.#..
-..#.#..
-.......
-.......
-.......`]: 2,
+    //     [`..#....
+    // ....#..
+    // .#....#
+    // ...#...
+    // #....#.
+    // ..#....
+    // ....#..`]: 6,
+    //     [`#.###
+    // .##.#
+    // ##.##
+    // .#.#.
+    // .##.#`]: 5,
+    //     [`...#...
+    // .#...#.
+    // ..#.#..
+    // ..#.#..
+    // .......
+    // .......
+    // .......`]: 2,
     [`#######
 #######
 #######
@@ -336,8 +363,30 @@ function test() {
     logger.log(input);
     const h = new d3_handler(input);
     logger.log('');
-    expect(input, h.part2(), v);
+    const s1 = h.get_squares_loops();
+    const s2 = h.get_squares_graph();
+    const loopset = new Set(s1.keys());
+    const graphset = new Set(s2.keys());
+    const diff = loopset.difference(graphset);
+    for (const id of diff.values()) {
+      logger.log(id);
+      h.print(s1.get(id)!);
+    }
+    logger.log('done');
   }
+}
+
+function compare() {
+  // compare the work of day three's two methods
+  const answer = 196;
+  const input = `#######
+#######
+#######
+#######
+#######
+#######
+#######`;
+  const h = new d3_handler(input);
 }
 
 function Day3(): string | number[] {
