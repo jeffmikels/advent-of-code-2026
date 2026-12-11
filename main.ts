@@ -7,6 +7,7 @@ export const logger = {
     const out = args.map(String).join(', ');
     this.on && process.stdout.write(out + '\n');
   },
+  force: console.log,
   log: console.log,
   silence() {
     this.on = false;

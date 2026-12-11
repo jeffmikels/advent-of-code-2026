@@ -8,6 +8,10 @@ type square = [a: position, b: position, c: position, d: position];
 
 type d3_data = { trees: Set<string>; grid: string[][]; width: number };
 
+function cmp(a: number, b: number) {
+  return a - b;
+}
+
 class d3_handler {
   input: string;
   trees: Uint8Array;
@@ -170,7 +174,7 @@ class d3_handler {
     ];
     const id = square
       .map(({ row, col }) => row * this.width + col)
-      .sort((a, b) => b - a)
+      .sort(cmp)
       .join(':');
     // const id =  `${row.toString().padStart(3, '0')}:${col.toString().padStart(3, '0')}:${width}:${rotation}`;
     this.print(square);
@@ -180,11 +184,11 @@ class d3_handler {
 
   get_squares_loops(): Map<string, square> {
     const squares = new Map<string, square>();
-    for (let row = 0; row < this.width; row++) {
-      for (let col = 0; col < this.height; col++) {
+    for (let row = 0; row < this.height - 1; row++) {
+      for (let col = 0; col < this.width; col++) {
         for (let width = 1; width < this.width - col; width++) {
           for (let rot = 0; rot < width; rot++) {
-            logger.log(row, col, width, rot);
+            // logger.log(row, col, width, rot);
             const [id, s] = this.compute_square(row, col, width, rot);
             if (id && s && this.is_square(s)) squares.set(id, s);
           }
@@ -199,8 +203,12 @@ class d3_handler {
   }
 
   part2(): number {
-    let count = 0;
     const squares = this.get_squares_loops();
+    return squares.size;
+  }
+
+  part2_old(): number {
+    const squares = this.get_squares_graph();
     return squares.size;
   }
 
@@ -237,8 +245,8 @@ class d3_handler {
       // diagonal is min_loc -- max_loc or mid_1 -- mid_2
       // pairs that share no edge
       const [min, mid1, mid2, max] = Array.from(
-        new Set(edges.map((e) => [e.a.id, e.b.id]).flat()).values().map(Number)
-      ).sort((a, b) => a - b);
+        new Set(edges.map((e) => [e.a.id, e.b.id]).flat()).values().map(Number),
+      ).sort(cmp);
       let d1 = g?.get_edge(min!.toString(), max!.toString())!.distance;
       let d2 = g?.get_edge(mid1!.toString(), mid2!.toString())!.distance;
       logger.log(d1, d2);
@@ -261,7 +269,7 @@ class d3_handler {
       const locations = new Set(candidate.map((edge) => [Number(edge.a.id), Number(edge.b.id)]).flat())
         .values()
         .toArray()
-        .sort();
+        .sort(cmp);
       const id = locations.join(':');
       const s: square = locations.map((loc) => ({ row: (loc / this.width) << 0, col: loc % this.width })) as square;
       squares.set(id, s);
@@ -346,13 +354,13 @@ function test() {
     // .......
     // .......
     // .......`]: 2,
-    [`#######
-#######
-#######
-#######
-#######
-#######
-#######`]: 196,
+    [`...#...
+......#
+.......
+..#....
+.....#.
+.......
+.......`]: 1,
   };
   for (const [input, v] of Object.entries(map2)) {
     let i = input
@@ -363,16 +371,8 @@ function test() {
     logger.log(input);
     const h = new d3_handler(input);
     logger.log('');
-    const s1 = h.get_squares_loops();
-    const s2 = h.get_squares_graph();
-    const loopset = new Set(s1.keys());
-    const graphset = new Set(s2.keys());
-    const diff = loopset.difference(graphset);
-    for (const id of diff.values()) {
-      logger.log(id);
-      h.print(s1.get(id)!);
-    }
-    logger.log('done');
+    expect(input, h.part2(), v);
+    expect(input, h.part2_old(), v);
   }
 }
 
@@ -387,10 +387,24 @@ function compare() {
 #######
 #######`;
   const h = new d3_handler(input);
+  const s1 = h.get_squares_loops();
+  const s2 = h.get_squares_graph();
+  const loopset = new Set(s1.keys());
+  const graphset = new Set(s2.keys());
+  const diff = loopset.difference(graphset);
+  for (const id of diff.values()) {
+    logger.log(id);
+    const s: square = s1.get(id)!;
+    h.print(s);
+
+    logger.log();
+  }
+  logger.log('done');
 }
 
 function Day3(): string | number[] {
   test();
+  compare();
 
   if (use_test) {
     process.exit();
