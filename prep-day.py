@@ -12,7 +12,6 @@ daynum = sys.argv[1]
 Session = ''
 with open('env.toml', 'rb') as f:
   config = tomllib.load(f)['config']
-  print(dir(config))
   Session = config['session']
 
 
