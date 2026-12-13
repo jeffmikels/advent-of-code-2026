@@ -1,12 +1,14 @@
 import { log, logger } from './main';
 import { num, make2DArray, empty } from './helpers';
 
+export type NodeListItem = { index: number; name: string; edges: Set<string> };
+
 export class MinGraph {
   // nodes: Map<string, Set<string>> = new Map();
   pathcache: Map<string, string[]> = new Map();
   dij_table: Map<string, [distance: number, prev: string]> = new Map();
   floyd: Record<'dist' | 'prev', Uint16Array[]> = { dist: [], prev: [] };
-  nodes: Array<{ index: number; name: string; edges: Set<string> }> = [];
+  nodes: Array<NodeListItem> = [];
   node_name_map: Map<string, number> = new Map();
 
   get(name: string) {
@@ -120,7 +122,7 @@ export class MinGraph {
     to: string,
     stack: string[] = [],
     exclude: Set<string> = new Set(),
-    maxlen = Number.MAX_SAFE_INTEGER
+    maxlen = Number.MAX_SAFE_INTEGER,
   ): string[] | null {
     if (empty(this.floyd)) {
       this.do_floyd();
@@ -140,7 +142,7 @@ export class Node {
 
   constructor(
     public id: string,
-    public content: string
+    public content: string,
   ) {
     this.__id = Node._id++;
   }
@@ -217,7 +219,7 @@ export class Edge {
   constructor(
     public a: Node,
     public b: Node,
-    public distance: number
+    public distance: number,
   ) {
     this.id = Edge.id(a.id, b.id);
   }

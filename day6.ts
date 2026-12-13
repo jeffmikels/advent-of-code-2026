@@ -1,5 +1,5 @@
-import { Edge, Graph, MinGraph, Node } from './graph.ts';
-import { make2DArray, num } from './helpers.ts';
+import { Edge, Graph, MinGraph, Node, type NodeListItem } from './graph.ts';
+import { empty, make2DArray, Matrix, num } from './helpers.ts';
 import { use_test, log, expect, logger } from './main.ts';
 import { readFileSync } from 'fs';
 
@@ -7,6 +7,7 @@ class d6_handler {
   input: string;
   lines: string[];
   graph: MinGraph = new MinGraph();
+
   grid: Uint16Array[];
   grid_loc_by_name = new Map<string, [i: number, j: number]>();
 
@@ -45,22 +46,111 @@ class d6_handler {
     return [i, j];
   }
 
-  graph_to_grid() {
+  #gridmod = (n: number): number => {
+    return (n + this.width) % this.width;
+  };
+
+  #grid_insert(item: string, from: string | null = null): [number, number] {
+    let row = 0;
+    let col = 0;
+    const width = this.width;
+    const fix = this.#gridmod;
+    if (from) {
+      // find the first unused edge from the "from" node
+      [row, col] = this.grid_loc_by_name.get(from)!;
+      // navigate clockwise around the node
+      let rblt: number[][] = [
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+        [0, -1],
+      ];
+      for (const [inc_col, inc_row] of rblt) {
+        const nextrow = row + inc_row!;
+        const nextcol = col + inc_col!;
+        const check = this.grid[fix(nextrow)]![fix(nextcol)];
+        if (check != 0) {
+          continue; // sibling slot already filled
+        }
+        if (this.grid[fix(nextrow)]![fix(nextcol)] != 0) continue;
+        row = nextrow;
+        col = nextcol;
+        break;
+      }
+    }
+    this.grid_loc_by_name.set(item, [row, col]);
+    this.grid[fix(row)]![fix(col)] = num(item);
+    return [row, col];
+  }
+
+  // this method assigns each node to a grid based on siblings
+  // and it handles negative i,j values while building
+  graph_to_grid_test(forced_corners: string[] = []) {
+    logger.log('graph to grid');
+    let minrow = 0;
+    let mincol = 0;
+    this.grid = make2DArray(this.width, this.width, Uint16Array);
+    const queue: NodeListItem[] = this.graph.nodes.slice();
+    let first = true;
+    while (queue.length > 0) {
+      const node = queue.shift()!;
+      const { name, edges } = node;
+      let from = null;
+      if (first) {
+        first = false;
+        this.#grid_insert(name);
+        from = name;
+      } else {
+        if (this.grid_loc_by_name.has(name)) from = name;
+      }
+
+      if (from == null) {
+        queue.push(node);
+        continue;
+      }
+
+      for (const other of edges.values()) {
+        // is the item already placed?
+        if (this.grid_loc_by_name.has(other)) continue;
+        const [row, col] = this.#grid_insert(other, from);
+        minrow = Math.min(minrow, row);
+        mincol = Math.min(mincol, col);
+      }
+    }
+
+    // now, we need to recompute the grid to avoid negative locations
+    const fix = this.#gridmod;
+    const grid = make2DArray(this.width, this.width, Uint16Array);
+    let i = -1;
+    for (let row = minrow; row < minrow + this.width; row++) {
+      i++;
+      let j = 0;
+      for (let col = mincol; col < mincol + this.width; col++) {
+        grid[i]![j++]! = this.grid[fix(row)]![fix(col)]!;
+      }
+    }
+    this.grid = grid;
+  }
+  graph_to_grid(forced_corners: string[] = []) {
     logger.log('graph to grid');
     this.grid = make2DArray(this.width, this.width, Uint16Array);
 
     // the corners are the ones that have only two edges, get the first one
     let corners: string[] = [];
-    for (const { name, index, edges } of this.graph.nodes) {
-      if (edges.size == 2) {
-        corners.push(name);
+    // figure out the top row
+    if (!empty(forced_corners)) {
+      corners = forced_corners;
+    } else {
+      for (const { name, index, edges } of this.graph.nodes) {
+        if (edges.size == 2) {
+          corners.push(name);
+        }
       }
+      if (corners.length != 4) throw new Error('could not find four corners');
     }
-    if (corners.length != 4) throw new Error('could not find four corners');
 
     logger.log('getting the corners');
 
-    // figure out the top row
     let tl: string = corners[0]!;
     let tr: string | null = null;
     let row: number[] | null = null;
@@ -87,9 +177,9 @@ class d6_handler {
       for (let j = 0; j < this.width; j++) {
         const next = row[j]!;
         const name = this.graph.nodes[next]!.name;
-        this.grid[i]![j] = next;
+        this.grid[i]![j] = num(name);
         this.grid_loc_by_name.set(name, [i, j]);
-        used.add(this.graph.nodes[next]!.name);
+        used.add(name);
       }
 
       // this row is done
@@ -132,13 +222,6 @@ class d6_handler {
 
   get_grid_loc(name: string): [i: number, j: number] {
     return this.grid_loc_by_name.get(name)!;
-    // const n = num(name);
-    // for (let i = 0; i < this.grid.length; i++) {
-    //   for (let j = 0; j < this.width; j++) {
-    //     if (this.grid[i]![j] == n) return [i, j];
-    //   }
-    // }
-    // return [0, 0];
   }
 
   old_graph_to_grid() {
@@ -214,8 +297,7 @@ class d6_handler {
     let out = '';
     for (let row = 0; row < this.width; row++) {
       for (let col = 0; col < this.width; col++) {
-        const index = this.grid[row]![col]!;
-        const name = this.graph.nodes[index]!.name;
+        const name = this.grid[row]![col]!.toString();
         out += '+' + name.padStart(3, '0') + '+';
       }
       out += '\n';
@@ -245,11 +327,27 @@ class d6_handler {
     return minnode;
   }
 
-  part2(correction: Record<string, string>, target: string): string {
-    this.graph_to_grid();
-    this.fix_grid(correction);
-    const [i, j] = this.get_grid_loc('7');
-    return [i, j].join(',');
+  part2(m: Matrix, target: string): string {
+    // this.graph_to_grid(['4', '2']);
+    if (empty(this.grid)) {
+      this.graph_to_grid();
+    }
+
+    for (const node of ['1', '2', '3']) {
+      logger.log(node, this.get_grid_loc(node));
+    }
+
+    // const transforms: [input: [x: number, y: number], output: [x: number, y: number]][] = [];
+    // for (const [name, newloc] of Object.entries(correction)) {
+    //   const input = this.get_grid_loc(name);
+    //   const output = newloc.split(',').map(num) as [x: number, y: number];
+    //   transforms.push([input, output]);
+    // }
+    // const m = Matrix.from(transforms);
+    const [i, j] = this.get_grid_loc(target);
+    const [newi, newj] = m.apply(i, j);
+    logger.log([i, j], [newi, newj]);
+    return [newi, newj].join(',');
   }
 }
 
@@ -271,7 +369,8 @@ function test() {
   // logger.log(data.graph.minpath('7', '8'));
   // logger.log(data.graph.minpath('7', '6'));
   data.graph.do_floyd();
-  data.graph_to_grid();
+  data.graph_to_grid(['4', '2', '3', '7']);
+
   data.print_grid();
   logger.log(data.graph.path('7', '8'));
   logger.log(data.graph.path('7', '6'));
@@ -285,7 +384,14 @@ function test() {
     '3': '12,20',
     '7': '12,22',
   };
-  expect(input, data.part2(correction, '7'), '12,22');
+  // hand computed from test results
+  const m = new Matrix([
+    [0, 1, 10],
+    [1, 0, 20],
+    [0, 0, 1],
+  ]);
+
+  expect(input, data.part2(m, '7'), '12,22');
 }
 
 function Day6(): (string | number)[] {
@@ -297,9 +403,51 @@ function Day6(): (string | number)[] {
 
   let input: string = readFileSync('d6-input.txt', `utf-8`).trim();
   let data = new d6_handler(input);
-  let correction = {};
   let target = '2026';
-  return [data.part1(), data.part2(correction, target)];
+  // hand computed from problem specs
+  const m = new Matrix([
+    [0, 1, 20],
+    [1, 0, 26],
+    [0, 0, 1],
+  ]);
+
+  return [data.part1(), data.part2(m, target)];
 }
 
 log(Day6());
+
+/*
+attempting to figure out transform matrix
+
+The light with ID 1 goes at coordinates 47,30.
+The light with ID 2 goes at coordinates 29,59.
+The light with ID 3 goes at coordinates 56,35.
+
+'1' 4,27 => 47,30
+'2' 33,9 => 29,59
+'3' 9,36 => 56,35
+
+x' = | a  b  tx || x |
+y'   | c  d  ty || y |
+     | 0  0   1 ||
+x' = ax + by + tx
+y' = cx + dy + ty
+
+
+1: 47 =  4 * a + 27 * b + tx 
+2: 29 = 33 * a + 9 * b + tx
+3: 56 =  9 * a + 36 * b + tx
+
+2&3: 9a + 36b = 33a + 9b + 27
+1&2: 4a + 27b = 33a + 9b + 18
+-----------------------------
+    5a + 9b   = 9
+          b   = 1 - 5a/9
+
+9a + 36(1 - 5a/9) = 33a + 9(1 - 5a/9) + 27
+
+30 =  4 * c + 27 * d + ty
+59 = 33 * c +  9 * d + ty
+35 =  9 * c + 36 * d + ty
+
+*/
