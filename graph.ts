@@ -1,34 +1,35 @@
 import { log, logger } from './main';
-import { num } from './tools';
-import { make2DArray } from './typed2d';
+import { num, make2DArray, empty } from './helpers';
 
 export class MinGraph {
-  nodes: Map<string, Set<string>> = new Map();
+  // nodes: Map<string, Set<string>> = new Map();
   pathcache: Map<string, string[]> = new Map();
   dij_table: Map<string, [distance: number, prev: string]> = new Map();
   floyd: Record<'dist' | 'prev', Uint16Array[]> = { dist: [], prev: [] };
-  nodelist: Array<string> = [];
-  name2index: Record<string, number> = {};
+  nodes: Array<{ index: number; name: string; edges: Set<string> }> = [];
+  node_name_map: Map<string, number> = new Map();
 
-  get(n: string) {
-    if (this.nodes.has(n)) {
-      return this.nodes.get(n)!;
+  get(name: string) {
+    if (this.node_name_map.has(name)) {
+      const index = this.node_name_map.get(name)!;
+      return this.nodes[index]!;
     }
-    this.nodes.set(n, new Set());
-    this.name2index[n] = this.nodelist.length;
-    this.nodelist.push(n);
-    return this.nodes.get(n)!;
+    const index = this.nodes.length;
+    const n = { index, name, edges: new Set<string>() };
+    this.node_name_map.set(name, this.nodes.length);
+    this.nodes.push(n);
+    return n;
   }
   link(a: string, b: string) {
     const na = this.get(a);
     const nb = this.get(b);
-    na.add(b);
-    nb.add(a);
+    na.edges.add(b);
+    nb.edges.add(a);
   }
 
   do_floyd() {
     logger.log('starting Floyd Warshall');
-    const size = this.nodelist.length;
+    const size = this.nodes.length;
     const dist = make2DArray<Uint16Array>(size, size, Uint16Array);
     for (const row of dist) {
       row.fill(Number.MAX_SAFE_INTEGER);
@@ -53,16 +54,15 @@ export class MinGraph {
     //   }
     // }
     const visited = new Set<string>();
-    for (let i = 0; i < this.nodelist.length; i++) {
-      const name = this.nodelist[i]!;
-      const edges = this.get(name)!;
+    for (let i = 0; i < this.nodes.length; i++) {
+      const { name, edges } = this.nodes[i]!;
       for (const other of edges) {
-        const j = this.name2index[other]!;
-        const keya = [name, other].join(':');
-        const keyb = [other, name].join(':');
-        if (visited.has(keya)) continue;
-        visited.add(keya);
-        visited.add(keyb);
+        const j = this.node_name_map.get(other)!;
+        // const keya = [name, other].join(':');
+        // const keyb = [other, name].join(':');
+        // if (visited.has(keya)) continue;
+        // visited.add(keya);
+        // visited.add(keyb);
         dist[i]![j] = 1;
         prev[i]![j] = i;
         dist[j]![i] = 1;
@@ -84,7 +84,10 @@ export class MinGraph {
         }
       }
     }
+    this.floyd = { dist, prev };
+  }
 
+  path(from: string, to: string, include_names = true): (number | { name: string; index: number })[] {
     // procedure Path(u, v) is
     //     if prev[u][v] = null then
     //         return []
@@ -93,51 +96,23 @@ export class MinGraph {
     //         v = prev[u][v]
     //         path.prepend(v)
     //     return path
-    this.floyd = { dist, prev };
-  }
-  dij(start: string) {
-    this.dij_table = new Map();
-    // set the start node to 0
-    this.dij_table.set(start, [0, '']);
-
-    // keep track of the nodes we have visited
-    const visited = new Set<string>();
-    // keep track of the nodes we want to visit
-    const unvisited = new Set<string>(this.nodes.keys().filter((e) => e != start));
-    const distances = new Map<string, number>();
-
-    let level = 0; // there are no weights, so we measure the 'steps' from the start node
-
-    // we are now "visiting" the start node
-    while (unvisited.size > 0) {
-      level++;
-      // measure from start to siblings
-      const siblings = this.nodes.get(start) ?? [];
-      for (const sib of siblings) {
-        const [prev_distance, _] = this.dij_table.get(sib) ?? [Number.MAX_SAFE_INTEGER, ''];
-        if (level < prev_distance) {
-          this.dij_table.set(sib, [level, start]);
-          distances.set(sib, level); // to help us find the next node to visit
-        }
-      }
-      visited.add(start);
-      // pick a new node
-      let min_next = Number.MAX_SAFE_INTEGER;
-      let next = '';
-      for (const candidate of unvisited.values()) {
-        const distance = distances.get(candidate) ?? Number.MAX_SAFE_INTEGER;
-        if (distance < min_next) {
-          next = candidate;
-          min_next = distance;
-        }
-      }
-
-      unvisited.delete(next);
-      if (next) start = next;
-      else {
-        throw new Error('could not choose a next node');
-      }
+    if (empty(this.floyd)) {
+      this.do_floyd();
     }
+    const u = this.get(from).index;
+    let v = this.get(to).index;
+    const prev = this.floyd.prev!;
+    const path: number[] = [v];
+    while (u != v) {
+      v = prev[u]![v]!;
+      path.push(v);
+    }
+    const ret = path.toReversed();
+    if (!include_names) return ret;
+    return ret.map((i) => {
+      const { name, index } = this.nodes[i]!;
+      return { name, index };
+    });
   }
 
   minpath(
@@ -145,49 +120,12 @@ export class MinGraph {
     to: string,
     stack: string[] = [],
     exclude: Set<string> = new Set(),
-    maxlen = Number.MAX_SAFE_INTEGER,
+    maxlen = Number.MAX_SAFE_INTEGER
   ): string[] | null {
-    const pathkey = [from, to].join(':');
-    if (this.pathcache.has(pathkey)) return this.pathcache.get(pathkey)!;
-
-    // did some other caller already compute this path
-    const first = stack[0];
-    if (first) {
-      let pk = [first, to].join(':');
-      if (this.pathcache.has(pk)) return this.pathcache.get(pk)!;
+    if (empty(this.floyd)) {
+      this.do_floyd();
     }
-
-    stack.push(from);
-    logger.log(stack);
-    if (stack.length >= maxlen) return null;
-
-    const seen = new Set(stack);
-    if (seen.size != stack.length) {
-      throw new Error('doing a backtrack on a node already visited!');
-    }
-
-    let minpath: string[] | null = null;
-
-    const start = this.get(from);
-    if (start.has(to)) minpath = [...stack, to];
-
-    if (!minpath) {
-      for (const next of start.values()) {
-        if (seen.has(next) || exclude.has(next)) continue;
-        const path = this.minpath(next, to, stack.slice(), exclude, maxlen);
-        if (path && path.length <= maxlen) {
-          minpath = path;
-          maxlen = path.length;
-        }
-      }
-    }
-
-    if (minpath) {
-      this.pathcache.set(pathkey, minpath);
-      // also set the backwards direction
-      const pk = [to, from].join(':');
-      this.pathcache.set(pk, minpath.toReversed());
-    }
+    const minpath = null;
     return minpath;
   }
 }
@@ -202,7 +140,7 @@ export class Node {
 
   constructor(
     public id: string,
-    public content: string,
+    public content: string
   ) {
     this.__id = Node._id++;
   }
@@ -279,7 +217,7 @@ export class Edge {
   constructor(
     public a: Node,
     public b: Node,
-    public distance: number,
+    public distance: number
   ) {
     this.id = Edge.id(a.id, b.id);
   }
