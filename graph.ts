@@ -1,12 +1,23 @@
 import { log, logger } from './main';
+import { num } from './tools';
+import { make2DArray } from './typed2d';
 
 export class MinGraph {
   nodes: Map<string, Set<string>> = new Map();
   pathcache: Map<string, string[]> = new Map();
   dij_table: Map<string, [distance: number, prev: string]> = new Map();
+  floyd: Record<'dist' | 'prev', Uint16Array[]> = { dist: [], prev: [] };
+  nodelist: Array<string> = [];
+  name2index: Record<string, number> = {};
 
   get(n: string) {
-    return this.nodes.getOrInsert(n, new Set());
+    if (this.nodes.has(n)) {
+      return this.nodes.get(n)!;
+    }
+    this.nodes.set(n, new Set());
+    this.name2index[n] = this.nodelist.length;
+    this.nodelist.push(n);
+    return this.nodes.get(n)!;
   }
   link(a: string, b: string) {
     const na = this.get(a);
@@ -15,7 +26,75 @@ export class MinGraph {
     nb.add(a);
   }
 
-  #dij_next(from: string, visited: Set<string>, unvisited: Set<string>, level = 0) {}
+  do_floyd() {
+    logger.log('starting Floyd Warshall');
+    const size = this.nodelist.length;
+    const dist = make2DArray<Uint16Array>(size, size, Uint16Array);
+    for (const row of dist) {
+      row.fill(Number.MAX_SAFE_INTEGER);
+    }
+    const prev = make2DArray<Uint16Array>(size, size, Uint16Array);
+    // procedure FloydWarshallWithPathReconstruction() is
+    //     for each edge (u, v) do
+    //         dist[u][v] = w(u, v)  // The weight of the edge (u, v)
+    //         prev[u][v] = u
+    //     for each vertex v do
+    //         dist[v][v] = 0
+    //         prev[v][v] = v
+    //     for k from 1 to |V| do // standard Floyd-Warshall implementation
+    //         for i from 1 to |V|
+    //             for j from 1 to |V|
+    //                 if dist[i][j] > dist[i][k] + dist[k][j] then
+    //                     dist[i][j] = dist[i][k] + dist[k][j]
+    //                     prev[i][j] = prev[k][j]
+    // for (let i = 0; i < this.nodes.size; i++) {
+    //   for (let j = 0; j < this.nodes.size; j++) {
+    //     prev[i]![j] = i;
+    //   }
+    // }
+    const visited = new Set<string>();
+    for (let i = 0; i < this.nodelist.length; i++) {
+      const name = this.nodelist[i]!;
+      const edges = this.get(name)!;
+      for (const other of edges) {
+        const j = this.name2index[other]!;
+        const keya = [name, other].join(':');
+        const keyb = [other, name].join(':');
+        if (visited.has(keya)) continue;
+        visited.add(keya);
+        visited.add(keyb);
+        dist[i]![j] = 1;
+        prev[i]![j] = i;
+        dist[j]![i] = 1;
+        prev[j]![i] = j;
+      }
+    }
+
+    for (let i = 0; i < size; i++) {
+      dist[i]![i] = 0;
+      prev[i]![i] = i;
+    }
+    for (let k = 0; k < size; k++) {
+      for (let i = 0; i < size; i++) {
+        for (let j = 0; j < size; j++) {
+          if (dist[i]![j]! > dist[i]![k]! + dist[k]![j]!) {
+            dist[i]![j]! = dist[i]![k]! + dist[k]![j]!;
+            prev[i]![j] = prev[k]![j]!;
+          }
+        }
+      }
+    }
+
+    // procedure Path(u, v) is
+    //     if prev[u][v] = null then
+    //         return []
+    //     path = [v]
+    //     while u ≠ v do
+    //         v = prev[u][v]
+    //         path.prepend(v)
+    //     return path
+    this.floyd = { dist, prev };
+  }
   dij(start: string) {
     this.dij_table = new Map();
     // set the start node to 0
@@ -66,7 +145,7 @@ export class MinGraph {
     to: string,
     stack: string[] = [],
     exclude: Set<string> = new Set(),
-    maxlen = Number.MAX_SAFE_INTEGER
+    maxlen = Number.MAX_SAFE_INTEGER,
   ): string[] | null {
     const pathkey = [from, to].join(':');
     if (this.pathcache.has(pathkey)) return this.pathcache.get(pathkey)!;
@@ -123,7 +202,7 @@ export class Node {
 
   constructor(
     public id: string,
-    public content: string
+    public content: string,
   ) {
     this.__id = Node._id++;
   }
@@ -200,7 +279,7 @@ export class Edge {
   constructor(
     public a: Node,
     public b: Node,
-    public distance: number
+    public distance: number,
   ) {
     this.id = Edge.id(a.id, b.id);
   }

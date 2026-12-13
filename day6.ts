@@ -1,6 +1,7 @@
 import { Edge, Graph, MinGraph, Node } from './graph.ts';
 import { use_test, log, expect, logger } from './main.ts';
 import { readFileSync } from 'fs';
+import { num } from './tools.ts';
 
 class d6_handler {
   input: string;
@@ -21,13 +22,11 @@ class d6_handler {
       const [a = '', b = ''] = line.split('-');
       if (!a || !b) throw new Error('faulty input line');
       const targets = b.split(',');
-      const n = this.g_old.get_node(a);
       for (const t of targets) {
-        const tnode = this.g_old.get_node(t);
-        n.link(tnode, 1);
         this.graph.link(a, t);
       }
     }
+    logger.log('done building graph');
     this.grid = [];
     this.grid_old = [];
     this.width = Math.sqrt(this.g_old.nodes.size);
@@ -189,11 +188,26 @@ class d6_handler {
   }
 
   part1(): number {
-    this.graph_to_grid();
-    this.print_grid();
+    // this.graph.dij('1');
+    this.graph.do_floyd();
+    // find the floyd node with the smallest total distance to all other nodes
+    let smallmax = Number.MAX_SAFE_INTEGER;
+    let minnode: number = 0;
+    const dist = this.graph.floyd.dist;
+    for (let i = 0; i < dist.length; i++) {
+      const row = dist[i]!;
+      const max = row.reduce((prev, curr) => Math.max(prev, curr), 0);
+      if (max < smallmax) {
+        minnode = num(this.graph.nodelist[i]!);
+        smallmax = max;
+      }
+    }
+    // this.graph_to_grid();
+    // this.print_grid();
     // get the middle item
-    const mid = Math.floor(this.width / 2);
-    return Number(this.grid[mid]![mid]!);
+    // const mid = Math.floor(this.width / 2);
+    // return Number(this.grid[mid]![mid]!);
+    return minnode;
   }
 
   part2(): number {
@@ -230,7 +244,7 @@ function test() {
   }
 }
 
-function Day6(): string | number[] {
+function Day6(): (string | number)[] {
   test();
 
   if (use_test) {
