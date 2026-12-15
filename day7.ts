@@ -15,104 +15,67 @@ const at_re = /([A-Z]+) is at (\d+),(\d+)/;
 const rel_re = /([A-Z]+) is ([-+]\d+),([-+]\d+) from ([A-Z]+)/;
 const mid_re = /([A-Z]+) is between ([A-Z]+) and ([A-Z]+)/;
 
+type assign = { name: string; point: Point };
 type triplet = { a: string; b: string; mid: string };
 type relative = { dx: number; dy: number; from: string; to: string };
-type instruction = triplet | relative;
-type recursive_stack = { name: string; instruction: instruction }[];
-const resolvers: Map<string, (Point | instruction)[]> = new Map();
+type instruction = assign | triplet | relative;
+// const resolvers: Map<string, (Point | instruction)[]> = new Map();
 
-function recursive_resolve(name: string, stack: recursive_stack = []): Point | null {
-  logger.log(name, 'stack size', stack.length);
-  const seen = new Set(stack.map((e) => e.name));
-  if (seen.has(name)) return null;
-
-  const options = resolvers.get(name);
-  if (!options) return null;
-
-  // are any of these a Point?
-  const point = options.find((o) => o instanceof Point);
-  if (point) {
-    resolvers.set(name, [point]);
-    return point;
-  }
-
-  for (const instruction of options) {
-    const newstack: recursive_stack = [...stack, { name, instruction: instruction as instruction }];
-    if ('dx' in instruction) {
-      // this is a relative instruction
-      const { dx, dy, from, to } = instruction;
-      // ordering matters, so we need to attempt both
-      recursive_resolve(to, newstack);
-      const fromP = recursive_resolve(from, newstack);
-      const toP = recursive_resolve(to, newstack);
-      if (fromP) {
-        resolvers.set(from, [fromP]);
-        const p = fromP.translated(dx, dy);
-        resolvers.set(name, [p]);
-        return p;
-      } else if (toP) {
-        resolvers.set(to, [toP]);
-        const p = toP.translated(-dx, -dy);
-        resolvers.set(name, [p]);
-        return p;
-      }
-    } else if ('mid' in instruction) {
-      const { a, b, mid } = instruction;
-      // ordering matters, so attempt all three first
-      recursive_resolve(mid, newstack);
-      recursive_resolve(b, newstack);
-      recursive_resolve(a, newstack);
-      const a_p = a == name ? null : recursive_resolve(a, newstack);
-      const b_p = b == name ? null : recursive_resolve(b, newstack);
-      const mid_p = mid == name ? null : recursive_resolve(mid, newstack);
-      if (a_p) resolvers.set(a, [a_p]);
-      if (b_p) resolvers.set(a, [b_p]);
-      if (mid_p) resolvers.set(a, [mid_p]);
-
-      let computed: Point | null = null;
-      if (name == mid && a_p && b_p) {
-        computed = Point.between(a_p, b_p);
-      } else if (name == b && a_p && mid_p) {
-        computed = Point.otherside(a_p, mid_p);
-      } else if (name == a && b_p && mid_p) {
-        computed = Point.otherside(b_p, mid_p);
-      }
-      if (computed) {
-        // override all other resolvers since we have computed this one
-        resolvers.set(name, [computed]);
-        return computed;
-      }
-    }
-  }
-  return null;
+// Generate unique keys for different types of instructions
+// so we can determine if two names are the same location or relationship
+function assign_backlink(i: assign): string {
+  return i.point.toString();
+}
+function triplet_backlinks(i: triplet): [no_mid: string, no_a: string, no_b: string] {
+  const [a, b] = [i.a, i.b].toSorted();
+  return [[a, '', b].join(':'), ['', i.mid, i.b].sort().join(':'), [i.a, i.mid, ''].sort().join(':')];
+}
+function relative_backlink(i: relative): [main_order: string, reversed: string] {
+  const suffixa = ':' + i.dx + ':' + i.dy;
+  const suffixb = ':' + -i.dx + ':' + -i.dy;
+  return [[i.from, i.to].sort().join(':') + suffixa, [i.to, i.from].sort().join(':') + suffixb];
 }
 
 class d7_handler {
   input: string;
 
-  offset: Point = new Point(0, 0);
+  // will automatically update from the `set` method
   minx = Number.MAX_SAFE_INTEGER;
   miny = Number.MAX_SAFE_INTEGER;
   maxx = 0;
   maxy = 0;
   width = 0;
   height = 0;
+
+  // cache of resolved locations for each item
   locations: Map<string, Point> = new Map();
-  items_by_loc: Map<string, string> = new Map();
+
+  // backlinks for each instruction_key, storing all names that reference it
+  // a point is "x,y"
+  // a triplet is [a, mid, b].toSorted().join(':')
+  // a relative is [from,to].toSorted().join(':') + ':' + |dx| + ':' + |dy|
+  backLinks: Map<string, Set<string>> = new Map();
+
+  // list of name equivalencies
+  // if the key is a simple name, it will store all the equivalent names for that location
   equivalencies: Map<string, Set<string>> = new Map();
 
-  unresolvedFrom: Map<string, Set<string>> = new Map();
-  signals: Map<string, signal<Point>> = new Map();
+  // if the key is a composite name like "a:b", it will store all all the instructions for that relationship
+  // if the key is a relative instruction like "from:to:dx:dy", it will store all the equivalent relative instructions for that relationship
+  dependencies: Map<string, Set<instruction>> = new Map();
+
+  // list of instructions keyed by referenced name
+  instructions: Array<instruction> = [];
 
   root = new DependencyTree('root');
 
   // callback functions for when a location is found
   callbacks = new Map<string, (() => boolean)[]>();
-  pushcallback = (name: string, cb: () => boolean) => {
-    const cbs = this.callbacks.getOrInsert(name, []);
+  pushcallback = (key: string, cb: () => boolean) => {
+    const cbs = this.callbacks.getOrInsert(key, []);
     cbs.push(cb);
   };
-  docallbacks = (name: string) => {
+  docallbacksFor = (name: string) => {
     const cbs = this.callbacks.get(name);
     const retry = [];
     if (cbs) {
@@ -127,6 +90,20 @@ class d7_handler {
     if (empty(retry)) this.callbacks.delete(name);
     else this.callbacks.set(name, retry);
   };
+  // doAllCallbacks = () => {
+  //   for (const key of this.callbacks.keys()) {
+  //     logger.log('doing callbacks for', key);
+  //     if (key.includes(':')) {
+  //       // this is a a:mid:b callback
+  //       const [a, mid, b] = key.split(':') as [string, string, string];
+  //       // do we have any of these resolved already?
+  //       const aP = this.locations.get(a);
+  //       const midP = this.locations.get(mid);
+  //       const bP = this.locations.get(b);
+  //     }
+  //     this.docallbacksFor(key);
+  //   }
+  // };
 
   constructor(input: string) {
     this.input = input.trim();
@@ -149,150 +126,153 @@ class d7_handler {
     for (const match of atmatches) {
       const [line, name, i, j] = match;
       const p = new Point(num(i), num(j));
-      logger.log(line);
-      this.set(name, p);
+      this.register_equivalences({ name, point: p });
       this.root.addchild(name);
     }
 
-    // go through all the other lines to see if we can resolve anything
-    let try_again = true;
-    let relpending = [...relmatches];
-    let midpending = [...midmatches];
-    while (try_again) {
-      try_again = false;
-      const relnext: typeof relmatches = [];
-      for (const relmatch of relpending) {
-        // save dependencies
-        const [line, name, dx_s, dy_s, from] = relmatch;
-        const did_work = this.setRelative(from, name, num(dx_s), num(dy_s));
-        if (!did_work) relnext.push(relmatch);
-        try_again ||= did_work;
-      }
-      relpending = relnext.toSorted(() => (Math.random() * 10 < 5 ? -1 : 1));
-
-      const midnext: typeof midmatches = [];
-      for (const midmatch of midpending) {
-        const [line, mid, a, b] = midmatch;
-        const did_work = this.setBetween(mid, a, b);
-        if (!did_work) midnext.push(midmatch);
-        try_again ||= did_work;
-      }
-      midpending = midnext.toSorted(() => (Math.random() * 10 < 5 ? -1 : 1));
-
-      for (const [name, depends] of this.unresolvedFrom.entries()) {
-        // do we know the name already
-        if (this.locations.has(name)) {
-          this.unresolvedFrom.delete(name);
-          try_again = true;
-          continue;
-        }
-        for (const d of depends) {
-          if (d.includes(':')) {
-            const [a, mid, b] = d.split(':') as [string, string, string];
-            try_again ||= this.setBetween(mid, a, b);
-          } else {
-            if (this.locations.has(d)) {
-              logger.log('we can solve', name, 'from', d);
-              try_again = true;
-            }
-          }
-        }
-      }
+    // finish the loop to register all equivalencies
+    for (const relmatch of relmatches) {
+      const [line, name, dx_s, dy_s, from] = relmatch;
+      const instruction = { dx: num(dx_s), dy: num(dy_s), from, to: name };
+      this.instructions.push(instruction);
+      this.register_equivalences(instruction);
+      this.root.addchild(from).addchild(name);
+      this.root.addchild(name).addchild(from);
+    }
+    for (const midmatch of midmatches) {
+      const [line, mid, a, b] = midmatch;
+      const instruction = { mid, a, b };
+      this.instructions.push(instruction);
+      const [no_mid, no_a, no_b] = triplet_backlinks(instruction);
+      this.root.addchild(mid).addchild(no_mid);
+      this.root.addchild(a).addchild(no_a);
+      this.root.addchild(b).addchild(no_b);
+      this.root.addchild(no_mid).addchild(a);
+      this.root.addchild(no_mid).addchild(b);
+      this.root.addchild(no_a).addchild(b);
+      this.root.addchild(no_a).addchild(mid);
+      this.root.addchild(no_b).addchild(a);
+      this.root.addchild(no_b).addchild(mid);
+      this.register_equivalences(instruction);
     }
 
-    // for (const relmatch of relmatches) {
-    //   const [line, name, dx_s, dy_s, from] = relmatch;
-    //   const dx = num(dx_s);
-    //   const dy = num(dy_s);
-    //   resolvers.getOrInsert(name, []).push({ dx, dy, from, to: name });
-    //   resolvers.getOrInsert(from, []).push({ dx, dy, from, to: name });
+    // now, let's work through all the instructions to see if we can resolve them
+    // start with actually running the assignments
+    for (const match of atmatches) {
+      const [line, name, i, j] = match;
+      logger.log(line);
+      const p = new Point(num(i), num(j));
+      this.run_instruction({ name, point: p });
+    }
 
-    //   this.root.addchild(name).addchild(from);
-    //   this.root.addchild(from).addchild(name);
-    //   logger.log(line);
+    let try_again = 3;
+    while (this.instructions.length && try_again > 0) {
+      try_again--;
+      const next: instruction[] = [];
+      for (const instruction of this.instructions) {
+        // try to resolve the instruction
+        const result = this.run_instruction(instruction);
+        if (!result) next.push(instruction);
+        if (result) try_again = 3;
+      }
+      this.instructions = next;
+    }
 
-    //   let done = false;
-    //   const onfound = () => {
-    //     if (done) return true;
-    //     // have we found at least one side?
-    //     const fromloc = this.locations.get(from);
-    //     const nameloc = this.locations.get(name);
-
-    //     if (!fromloc && !nameloc) {
-    //       logger.log('relative callback failed for', name, from);
-    //       return false;
-    //     }
-
-    //     // set now before any other copies of this callback run
-    //     done = true;
-
-    //     if (fromloc) {
-    //       const loc = fromloc.translated(num(dx), num(dy));
-    //       this.set(name, loc);
-    //     } else {
-    //       const loc = nameloc!.translated(-num(dx), -num(dy));
-    //       this.set(from, loc);
-    //     }
-
-    //     return true;
-    //   };
-    //   logger.log('pushing relative callbacks for', name, from);
-    //   this.pushcallback(from, onfound);
-    //   this.pushcallback(name, onfound);
-    // }
-
-    // // push callbacks for 'between' matches
-    // for (const midmatch of midmatches) {
-    //   const [line, name, a, b] = midmatch;
-    //   resolvers.getOrInsert(name, []).push({ mid: name, a, b });
-    //   resolvers.getOrInsert(a, []).push({ mid: name, a, b });
-    //   resolvers.getOrInsert(b, []).push({ mid: name, a, b });
-    //   const n = this.root.addchild(name);
-    //   n.addchild(a);
-    //   n.addchild(b);
-
-    //   logger.log(line);
-    //   const betweenstring = [a, b].join(':');
-
-    //   let done = false;
-    //   const onBetweenFound = () => {
-    //     if (done) return true; // no need to run again
-    //     const loca = this.locations.get(a)!;
-    //     const locb = this.locations.get(b)!;
-    //     if (!loca || !locb) return false; // not ready to run yet
-
-    //     done = true;
-    //     const mid = Point.between(loca, locb);
-    //     this.set(name, mid);
-    //     return true;
-    //   };
-
-    //   logger.log('pushing callback for', a, b);
-    //   if (!this.locations.has(a)) this.pushcallback(a, onBetweenFound);
-    //   if (!this.locations.has(b)) this.pushcallback(b, onBetweenFound);
-    // }
-
-    // // now, there might be some callbacks that have never been called back
-
-    // // // attempt to handle every remaining callback
-    // // for (let i = 0; i < 10; i++) {
-    // //   for (const search of this.callbacks.keys()) {
-    // //     logger.log('uncalled callback, maybe it will succeed now', search);
-    // //     this.docallbacks(search);
-    // //   }
-    // // }
-
+    DependencyTree.check_all_cycles();
     // // X == RRJ == KPHPQC == CDTBG
     logger.log('parsing instructions done');
   }
 
-  setRelative(from: string, name: string, dx: number, dy: number): boolean {
-    const toP = this.locations.get(name);
-    const fromP = this.locations.get(from);
+  get_equivalent_names(name: string, stack: string[] = []): Set<string> {
+    if (stack.includes(name)) return new Set(); // prevent infinite recursion
+    stack.push(name);
+    // return all names that are equivalent to the given name
+    const directEquivalences = this.equivalencies.get(name) ?? new Set();
+    const allEquivalences = new Set(directEquivalences);
+    for (const other of directEquivalences) {
+      for (const transitive of this.get_equivalent_names(other, stack)) {
+        allEquivalences.add(transitive);
+      }
+    }
+    return allEquivalences;
+  }
+
+  register_equivalences(i: instruction) {
+    if ('point' in i) {
+      // this is an assign instruction
+      const { name, point } = i;
+      const key = assign_backlink(i);
+      const s = this.backLinks.getOrInsert(key, new Set());
+      // this name is equivalent to all other names in this set
+      s.values().forEach((other) => {
+        this.equivalencies.getOrInsert(name, new Set()).add(other);
+        this.equivalencies.getOrInsert(other, new Set()).add(name);
+      });
+      s.add(name);
+    } else if ('dx' in i) {
+      // this is a relative instruction
+      const { dx, dy, from, to } = i;
+      const [main, reversed] = relative_backlink(i);
+      const main_equivalences = this.backLinks.getOrInsert(main, new Set()); // the main order computes `to`
+      main_equivalences.values().forEach((other) => {
+        this.equivalencies.getOrInsert(to, new Set()).add(other);
+        this.equivalencies.getOrInsert(other, new Set()).add(to);
+      });
+      main_equivalences.add(to);
+
+      const reversed_equivalences = this.backLinks.getOrInsert(reversed, new Set()); // reversed order computes `from`
+      reversed_equivalences.values().forEach((other) => {
+        this.equivalencies.getOrInsert(from, new Set()).add(other);
+        this.equivalencies.getOrInsert(other, new Set()).add(from);
+      });
+      reversed_equivalences.add(from);
+    } else if ('mid' in i) {
+      const { a, b, mid } = i;
+      const [keymid, keya, keyb] = triplet_backlinks(i);
+      const mid_equivalences = this.backLinks.getOrInsert(keymid, new Set());
+      const a_equivalences = this.backLinks.getOrInsert(keya, new Set());
+      const b_equivalences = this.backLinks.getOrInsert(keyb, new Set());
+      mid_equivalences.values().forEach((other) => {
+        this.equivalencies.getOrInsert(mid, new Set()).add(other);
+        this.equivalencies.getOrInsert(other, new Set()).add(mid);
+      });
+      mid_equivalences.add(mid);
+
+      a_equivalences.values().forEach((other) => {
+        this.equivalencies.getOrInsert(a, new Set()).add(other);
+        this.equivalencies.getOrInsert(other, new Set()).add(a);
+      });
+      a_equivalences.add(a);
+      b_equivalences.values().forEach((other) => {
+        this.equivalencies.getOrInsert(b, new Set()).add(other);
+        this.equivalencies.getOrInsert(other, new Set()).add(b);
+      });
+      b_equivalences.add(b);
+    }
+  }
+
+  run_instruction(i: instruction): boolean {
+    if ('point' in i) {
+      // this is an assign instruction
+      const { name, point } = i;
+      this.set(name, point);
+      return true;
+    } else if ('dx' in i) {
+      // this is a relative instruction
+      const { dx, dy, from, to } = i;
+      return this.trySetRelative(from, to, dx, dy);
+    } else if ('mid' in i) {
+      const { a, b, mid } = i;
+      return this.trySetBetween(mid, a, b);
+    }
+    return false;
+  }
+
+  trySetRelative(from: string, name: string, dx: number, dy: number): boolean {
+    const toP = this.get(name);
+    const fromP = this.get(from);
     // if we don't have enough information continue
     if (!toP && !fromP) {
-      this.unresolvedFrom.getOrInsert(name, new Set()).add(from);
-      this.unresolvedFrom.getOrInsert(from, new Set()).add(name);
       return false;
     }
 
@@ -301,18 +281,15 @@ class d7_handler {
     return true;
   }
 
-  setBetween(mid: string, a: string, b: string): boolean {
+  trySetBetween(mid: string, a: string, b: string): boolean {
     const key = [a, mid, b].toSorted().join(':');
 
     // do we have at least two?
-    const aP = this.locations.get(a);
-    const bP = this.locations.get(b);
-    const midP = this.locations.get(mid);
+    const aP = this.get(a);
+    const bP = this.get(b);
+    const midP = this.get(mid);
     const count = [aP, bP, midP].filter(Boolean).length;
     if (count < 2) {
-      if (!midP) this.unresolvedFrom.getOrInsert(mid, new Set()).add(key);
-      if (!aP) this.unresolvedFrom.getOrInsert(a, new Set()).add(key);
-      if (!bP) this.unresolvedFrom.getOrInsert(b, new Set()).add(key);
       return false;
     }
     if (!midP) this.set(mid, Point.between(aP!, bP!));
@@ -323,7 +300,6 @@ class d7_handler {
 
   set(name: string, p: Point) {
     logger.log(name, p.toString());
-    this.unresolvedFrom.delete(name);
     this.minx = Math.min(this.minx, p.x);
     this.miny = Math.min(this.miny, p.y);
     this.maxx = Math.max(this.maxx, p.x);
@@ -332,19 +308,24 @@ class d7_handler {
     this.width = 1 + this.maxx - this.minx;
     this.height = 1 + this.maxy - this.miny;
 
-    const loc = p.toString();
     this.locations.set(name, p);
-    this.items_by_loc.set(loc, name);
 
-    const eq = this.equivalencies.getOrInsert(loc, new Set());
-    for (const others of eq.values()) {
-      this.docallbacks(others);
+    const key = assign_backlink({ name, point: p });
+    this.backLinks.getOrInsert(key, new Set()).add(name);
+    const eq = this.equivalencies.getOrInsert(key, new Set());
+    eq.add(name);
+    for (const other of eq.values()) {
+      this.docallbacksFor(other);
     }
-    this.docallbacks(name);
   }
 
   get(name: string): Point | null {
-    // return this.locations.get(name) ?? this.locations.get(this.equivalencies.get(name) ?? name);
+    const p = this.locations.get(name);
+    if (p) return p;
+    for (const other of this.get_equivalent_names(name)) {
+      const op = this.locations.get(other);
+      if (op) return op;
+    }
     return null;
   }
 
@@ -401,9 +382,6 @@ class d7_handler {
   }
 
   part2(): string {
-    const r = recursive_resolve('X');
-    if (r) return r.toString();
-    this.print('d7-2-output.html');
     const avgx = (this.minx + this.maxx) / 2;
     const avgy = (this.miny + this.maxy) / 2;
     return new Point(avgx, avgy).toString();

@@ -1,6 +1,7 @@
 export class DependencyTree {
-  static _depends_on = new Map<string, DependencyTree>();
+  static _nodes = new Map<string, DependencyTree>();
 
+  _cycles: Set<DependencyTree> = new Set();
   _children: Set<DependencyTree> = new Set();
   _parents: Set<DependencyTree> = new Set();
 
@@ -33,17 +34,25 @@ export class DependencyTree {
   }
 
   static get(name: string): DependencyTree {
-    const e = DependencyTree._depends_on.get(name);
+    const e = DependencyTree._nodes.get(name);
     if (e) {
       return e;
     }
     const n = new DependencyTree(name);
-    DependencyTree._depends_on.set(name, n);
+    DependencyTree._nodes.set(name, n);
     return n;
   }
 
   static has(name: string): boolean {
-    return DependencyTree._depends_on.has(name);
+    return DependencyTree._nodes.has(name);
+  }
+
+  get(name: string): DependencyTree {
+    return this.addchild(name);
+  }
+
+  set(parent: string, child: string) {
+    return DependencyTree.set(parent, child);
   }
 
   addchild(child: string) {
@@ -58,5 +67,28 @@ export class DependencyTree {
     this._parents.add(p);
     p._children.add(this);
     return p;
+  }
+
+  check_cycles(stack: string[] = []) {
+    const set = new Set(stack);
+    stack.push(this.name);
+    for (const child of this._children) {
+      if (set.has(child.name)) {
+        this._cycles.add(child);
+        this._children.delete(child);
+        this._parents.delete(child);
+        child._cycles.add(this);
+        child._parents.delete(this);
+        child._children.delete(this);
+      } else {
+        child.check_cycles([...stack]);
+      }
+    }
+  }
+
+  static check_all_cycles() {
+    for (const node of DependencyTree._nodes.values()) {
+      node.check_cycles();
+    }
   }
 }
