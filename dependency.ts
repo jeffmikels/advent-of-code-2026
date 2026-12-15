@@ -5,6 +5,9 @@ export class DependencyTree {
   _children: Set<DependencyTree> = new Set();
   _parents: Set<DependencyTree> = new Set();
 
+  // if this dependency can be resolved, set the value here
+  resolved: string | null = null;
+
   get parents(): DependencyTree[] {
     return this._parents.values().toArray();
     // return this._children
