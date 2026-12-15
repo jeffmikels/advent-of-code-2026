@@ -8,11 +8,11 @@ class dx_handler {
     this.input = input;
   }
 
-  part1(): number {
+  part1(): number | string {
     return 0;
   }
 
-  part2(): number {
+  part2(): number | string {
     return 0;
   }
 }
@@ -31,7 +31,7 @@ function test() {
   }
 }
 
-function DayX(): string | number[] {
+function DayX(): (string | number)[] {
   test();
 
   if (use_test) {

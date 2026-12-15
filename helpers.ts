@@ -193,3 +193,44 @@ export class Matrix {
     return [x1, y1];
   }
 }
+
+export class Point {
+  constructor(
+    public x: number,
+    public y: number,
+  ) {}
+
+  // return the point midway between the two points
+  static between(a: Point, b: Point) {
+    const midx = (a.x + b.x) / 2;
+    const midy = (a.y + b.y) / 2;
+    return new Point(midx, midy);
+  }
+
+  static otherside(side: Point, mid: Point): Point {
+    const { dx, dy } = side.offsetTo(mid);
+    return side.translated(dx * 2, dy * 2);
+  }
+
+  // point.translated(point.offsetTo(other)) == other
+  offsetTo(other: Point) {
+    return { dx: other.x - this.x, dy: other.y - this.y };
+  }
+
+  translated(dx: number, dy: number): Point {
+    return new Point(this.x + dx, this.y + dy);
+  }
+
+  scaled(factor: number, rounder: (e: number) => number = Number) {
+    return new Point(rounder(this.x * factor), rounder(this.y * factor));
+  }
+
+  d2from(other: Point): number {
+    const { dx, dy } = this.offsetTo(other);
+    return dx ** 2 + dy ** 2;
+  }
+
+  toString() {
+    return [this.x, this.y].join(',');
+  }
+}
