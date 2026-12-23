@@ -5,6 +5,15 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "type": "node",
+      "internalConsoleOptions": "neverOpen",
+      "request": "launch",
+      "name": "Node Debug File",
+      "program": "${file}",
+      "cwd": "${workspaceFolder}",
+      "stopOnEntry": false,
+    },
+    {
       "type": "bun",
       "internalConsoleOptions": "neverOpen",
       "request": "launch",

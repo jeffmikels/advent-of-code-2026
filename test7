@@ -1,0 +1,115 @@
+RMBTP
+
+
+                  CPFV:X  :VRTKCV
+                  CPFV:RRJ:VRTKCV
+                        VJ:VRTKCV:CSBVNT  190 -221
+
+                        BVCM:WWWW:CSBVNT  190 -221
+
+                        BVCM:PCMRJP:KKW -- ABSOLUTE POSITIONS!
+                          HD:PCMRJP:KKW
+                          HD:JDQN:NBHVW
+
+                          BVCM  11414 16490
+                          HD    11414 16490
+                          JDQN  11159 16181
+                          NBHVW 10904 15872
+
+                          BBHFQT:NBHVW:KP
+                          BBHFQT:10782,15653
+                          KP:9763,11457
+
+        BQKSQG - CDTBG / KPHPQC / RRJ / X - VRTKCV - CSBVNT - BVCM
+
+
+relative group -- if we can get any of these related to BVCM (which is absolute), then we will have CSBVNT
+BWTRD
+CTFK
+TM
+VVJF
+CSBVNT
+
+
+
+              GTMTT:WR:RRJ
+              GTMTT:WR:KPHPQC
+                    WJ:KPHPQC:BQKSQG
+                    WJ :CDTBG:BQKSQG
+                    TSS:CDTBG:BM
+              NPRVB:TSS:HBDTV
+                           VH:BM:BTVT
+
+ 
+
+     QF:DM:KP
+       BGP:KP:CJWP
+HTMHWJ:BGP:PVN
+
+
+
+ KPHPQC:WR:GTMTT -- needs to be flipped
+
+ 
+
+
+
+
+A is at 0,0
+D is at 2,0
+
+A is between B and C -- new line
+D is between B and E -- new line
+C is between D and E -- has two elements previously seen... merges into previous line
+
+
+B  :bc/2:  A  :bc/2:  C
+B  :be/2:  D        :be/2:       E
+           D  :be/4:  C   :be/4: E
+
+
+
+B :be/2 + be/4:  C
+B :be/4 + be/8: A
+
+
+B -0.5
+A -0.125
+D 0
+C 0.25
+E 0.5
+
+
+B -0.375
+A 0
+D 0.125
+C 0.375
+E 0.625
+
+
+A is at 0,0
+C is +1,+1 from B
+E is +1,+1 from F
+A is between B and F
+X is between C and E
+
+
+BC = sqrt(2)
+EF = sqrt(2)
+AB = BF/2
+AF = BF/2
+XC = CE/2
+XE = CE/2
+
+triangles
+ABC
+
+we have a defined distance between the two lines
+
+BAF
+  |
+SQRT(2) 
+  |
+CDE
+
+A :ab: B :bc: C :cd: 

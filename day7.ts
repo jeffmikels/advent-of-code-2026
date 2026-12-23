@@ -1,9 +1,8 @@
-import { resolve } from 'dns';
 import { empty, make2DArray, num, Point } from './helpers.ts';
 import { use_test, log, expect, logger } from './main.ts';
 import { readFileSync, writeFileSync } from 'fs';
-import { signal } from './signal.ts';
 import { DependencyTree } from './dependency.ts';
+import { findVectorGroup, getVectorGroup, VectorGroup } from './vectorgroup.ts';
 
 /*
 X is at 123,456 means that location X is at coordinates 123,456.
@@ -35,6 +34,8 @@ function relative_backlink(i: relative): [main_order: string, reversed: string] 
   const suffixb = ':' + -i.dx + ':' + -i.dy;
   return [[i.from, i.to].sort().join(':') + suffixa, [i.to, i.from].sort().join(':') + suffixb];
 }
+
+VectorGroup; // make sure it's in scope for the debugger
 
 class d7_handler {
   input: string;
@@ -68,6 +69,8 @@ class d7_handler {
   instructions: Array<instruction> = [];
 
   root = new DependencyTree('root');
+
+  vgroups: VectorGroup[] = [];
 
   // callback functions for when a location is found
   callbacks = new Map<string, (() => boolean)[]>();
@@ -122,38 +125,63 @@ class d7_handler {
       receiver.push(line.match(re));
     }
 
+    // create the special "origin" vector group
+    const ogroup = getVectorGroup('ORIGIN');
+    ogroup.setOffset(0, 0);
+
     // do all the lines we know for certain
     for (const match of atmatches) {
       const [line, name, i, j] = match;
       const p = new Point(num(i), num(j));
-      this.register_equivalences({ name, point: p });
-      this.root.addchild(name);
+      this.register_equivalencies({ name, point: p });
+      const c = this.root.addchild(name);
+      c.resolved = p;
+      ogroup.origin.addrelative(name, p.x, p.y);
     }
 
     // finish the loop to register all equivalencies
     for (const relmatch of relmatches) {
       const [line, name, dx_s, dy_s, from] = relmatch;
-      const instruction = { dx: num(dx_s), dy: num(dy_s), from, to: name };
+      const dx = num(dx_s);
+      const dy = num(dy_s);
+      const instruction = { dx, dy, from, to: name };
       this.instructions.push(instruction);
-      this.register_equivalences(instruction);
-      this.root.addchild(from).addchild(name);
-      this.root.addchild(name).addchild(from);
+      const [main_order, reversed] = relative_backlink(instruction);
+      this.register_equivalencies(instruction);
+      this.root.addchild(from).addchild(reversed).addchild(name);
+      this.root.addchild(name).addchild(main_order).addchild(from);
+
+      const fgroups = findVectorGroup([from]);
+      const tgroups = findVectorGroup([name]);
+      // do we need to create a new grouping?
+      if (fgroups.length == 0 && tgroups.length == 0) {
+        const g = getVectorGroup(from);
+        g.origin.addrelative(name, instruction.dx, instruction.dy);
+      } else {
+        for (const g of fgroups) {
+          g.get(from)?.addrelative(name, dx, dy);
+        }
+        for (const g of tgroups) {
+          g.get(name)?.addrelative(from, -dx, -dy);
+        }
+      }
     }
+
     for (const midmatch of midmatches) {
       const [line, mid, a, b] = midmatch;
       const instruction = { mid, a, b };
       this.instructions.push(instruction);
       const [no_mid, no_a, no_b] = triplet_backlinks(instruction);
-      this.root.addchild(mid).addchild(no_mid);
-      this.root.addchild(a).addchild(no_a);
-      this.root.addchild(b).addchild(no_b);
-      this.root.addchild(no_mid).addchild(a);
-      this.root.addchild(no_mid).addchild(b);
-      this.root.addchild(no_a).addchild(b);
-      this.root.addchild(no_a).addchild(mid);
-      this.root.addchild(no_b).addchild(a);
-      this.root.addchild(no_b).addchild(mid);
-      this.register_equivalences(instruction);
+      const mid_tree = this.root.addchild(mid).addchild(no_mid);
+      const a_tree = this.root.addchild(a).addchild(no_a);
+      const b_tree = this.root.addchild(b).addchild(no_b);
+      mid_tree.addchild(a);
+      mid_tree.addchild(b);
+      a_tree.addchild(b);
+      a_tree.addchild(mid);
+      b_tree.addchild(a);
+      b_tree.addchild(mid);
+      this.register_equivalencies(instruction);
     }
 
     // now, let's work through all the instructions to see if we can resolve them
@@ -178,7 +206,30 @@ class d7_handler {
       this.instructions = next;
     }
 
-    DependencyTree.check_all_cycles();
+    for (const instruction of this.instructions) {
+      // try to resolve the instruction
+      const result = this.run_instruction(instruction, true);
+      if (!result) {
+        // explain why the instruction didn't work
+      }
+    }
+
+    // can we merge any of the vector groups?
+    for (const name of VectorGroup.all()
+      .filter((g) => g.items.size > 0)
+      .map((g) => g.items.keys().toArray())
+      .flat()) {
+      const groups = findVectorGroup([name]);
+      if (groups.length < 2) continue;
+      const first = groups.shift();
+      for (const g of groups) {
+        first?.mergeFrom(g, name);
+      }
+    }
+
+    this.fix_equivalencies();
+    // this.root.get('SHOVEL').resolve();
+    // DependencyTree.check_all_cycles();
     // // X == RRJ == KPHPQC == CDTBG
     logger.log('parsing instructions done');
   }
@@ -187,17 +238,26 @@ class d7_handler {
     if (stack.includes(name)) return new Set(); // prevent infinite recursion
     stack.push(name);
     // return all names that are equivalent to the given name
-    const directEquivalences = this.equivalencies.get(name) ?? new Set();
-    const allEquivalences = new Set(directEquivalences);
-    for (const other of directEquivalences) {
+    const directequivalencies = this.equivalencies.get(name) ?? new Set();
+    const allequivalencies = new Set(directequivalencies);
+    for (const other of directequivalencies) {
       for (const transitive of this.get_equivalent_names(other, stack)) {
-        allEquivalences.add(transitive);
+        allequivalencies.add(transitive);
       }
     }
-    return allEquivalences;
+    return allequivalencies;
   }
 
-  register_equivalences(i: instruction) {
+  fix_equivalencies() {
+    // make sure the key is registered as an equivalence to all of the others
+    for (const [key, set] of this.equivalencies.entries()) {
+      const gathered = this.get_equivalent_names(key);
+      gathered.delete(key);
+      this.equivalencies.set(key, gathered);
+    }
+  }
+
+  register_equivalencies(i: instruction) {
     if ('point' in i) {
       // this is an assign instruction
       const { name, point } = i;
@@ -213,45 +273,45 @@ class d7_handler {
       // this is a relative instruction
       const { dx, dy, from, to } = i;
       const [main, reversed] = relative_backlink(i);
-      const main_equivalences = this.backLinks.getOrInsert(main, new Set()); // the main order computes `to`
-      main_equivalences.values().forEach((other) => {
+      const main_equivalencies = this.backLinks.getOrInsert(main, new Set()); // the main order computes `to`
+      main_equivalencies.values().forEach((other) => {
         this.equivalencies.getOrInsert(to, new Set()).add(other);
         this.equivalencies.getOrInsert(other, new Set()).add(to);
       });
-      main_equivalences.add(to);
+      main_equivalencies.add(to);
 
-      const reversed_equivalences = this.backLinks.getOrInsert(reversed, new Set()); // reversed order computes `from`
-      reversed_equivalences.values().forEach((other) => {
+      const reversed_equivalencies = this.backLinks.getOrInsert(reversed, new Set()); // reversed order computes `from`
+      reversed_equivalencies.values().forEach((other) => {
         this.equivalencies.getOrInsert(from, new Set()).add(other);
         this.equivalencies.getOrInsert(other, new Set()).add(from);
       });
-      reversed_equivalences.add(from);
+      reversed_equivalencies.add(from);
     } else if ('mid' in i) {
       const { a, b, mid } = i;
       const [keymid, keya, keyb] = triplet_backlinks(i);
-      const mid_equivalences = this.backLinks.getOrInsert(keymid, new Set());
-      const a_equivalences = this.backLinks.getOrInsert(keya, new Set());
-      const b_equivalences = this.backLinks.getOrInsert(keyb, new Set());
-      mid_equivalences.values().forEach((other) => {
+      const mid_equivalencies = this.backLinks.getOrInsert(keymid, new Set());
+      const a_equivalencies = this.backLinks.getOrInsert(keya, new Set());
+      const b_equivalencies = this.backLinks.getOrInsert(keyb, new Set());
+      mid_equivalencies.values().forEach((other) => {
         this.equivalencies.getOrInsert(mid, new Set()).add(other);
         this.equivalencies.getOrInsert(other, new Set()).add(mid);
       });
-      mid_equivalences.add(mid);
+      mid_equivalencies.add(mid);
 
-      a_equivalences.values().forEach((other) => {
+      a_equivalencies.values().forEach((other) => {
         this.equivalencies.getOrInsert(a, new Set()).add(other);
         this.equivalencies.getOrInsert(other, new Set()).add(a);
       });
-      a_equivalences.add(a);
-      b_equivalences.values().forEach((other) => {
+      a_equivalencies.add(a);
+      b_equivalencies.values().forEach((other) => {
         this.equivalencies.getOrInsert(b, new Set()).add(other);
         this.equivalencies.getOrInsert(other, new Set()).add(b);
       });
-      b_equivalences.add(b);
+      b_equivalencies.add(b);
     }
   }
 
-  run_instruction(i: instruction): boolean {
+  run_instruction(i: instruction, log_reason = false): boolean {
     if ('point' in i) {
       // this is an assign instruction
       const { name, point } = i;
@@ -260,10 +320,14 @@ class d7_handler {
     } else if ('dx' in i) {
       // this is a relative instruction
       const { dx, dy, from, to } = i;
-      return this.trySetRelative(from, to, dx, dy);
+      const success = this.trySetRelative(from, to, dx, dy);
+      if (!success && log_reason) {
+        logger.force(`We can't resolve ${from} or ${to} for instruction ${relative_backlink(i)[0]}`);
+      }
+      return success;
     } else if ('mid' in i) {
       const { a, b, mid } = i;
-      return this.trySetBetween(mid, a, b);
+      return this.trySetBetween(mid, a, b, log_reason);
     }
     return false;
   }
@@ -281,7 +345,27 @@ class d7_handler {
     return true;
   }
 
-  trySetBetween(mid: string, a: string, b: string): boolean {
+  trySetBetween(mid: string, a: string, b: string, log_reason = false): boolean {
+    const midg = findVectorGroup([mid]);
+    const ag = findVectorGroup([a]);
+    const bg = findVectorGroup([b]);
+    // find a vector group that has two of the three
+    const canmid = findVectorGroup([a, b]);
+    const cana = findVectorGroup([b, mid]);
+    const canb = findVectorGroup([a, mid]);
+
+    // include logic for moving a vector from one group to another
+    // which really is a vector merge operation around that common vector
+    for (const g of canmid) {
+      g.addbetween(mid, a, b);
+    }
+    for (const g of cana) {
+      g.addotherside(a, mid, b);
+    }
+    for (const g of canb) {
+      g.addotherside(b, mid, a);
+    }
+
     const key = [a, mid, b].toSorted().join(':');
 
     // do we have at least two?
@@ -290,6 +374,12 @@ class d7_handler {
     const midP = this.get(mid);
     const count = [aP, bP, midP].filter(Boolean).length;
     if (count < 2) {
+      if (log_reason) {
+        logger.force(`We can't resolve instruction ${[a, mid, b].join(':')}`);
+        if (!aP) logger.force(`failed to resolve ${a}`);
+        if (!bP) logger.force(`failed to resolve ${b}`);
+        if (!midP) logger.force(`failed to resolve ${mid}`);
+      }
       return false;
     }
     if (!midP) this.set(mid, Point.between(aP!, bP!));

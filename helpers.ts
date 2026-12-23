@@ -208,6 +208,7 @@ export class Point {
   }
 
   static otherside(side: Point, mid: Point): Point {
+    // midx * 2 - a.x = b.x
     const { dx, dy } = side.offsetTo(mid);
     return side.translated(dx * 2, dy * 2);
   }
